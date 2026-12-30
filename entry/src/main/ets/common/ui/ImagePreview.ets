@@ -28,11 +28,17 @@ export struct ImagePreview {
   @State private progress: number = 0         // 0-100
   private imageBytes: ArrayBuffer | null = null   // 缓存字节（供保存/分享复用）
 
+  private active: boolean = false
   private baseImgScale: number = 1
   private startX: number = 0
   private startY: number = 0
 
+  aboutToDisappear(): void {
+    this.active = false
+  }
+
   aboutToAppear() {
+    this.active = true
     this.imgScale = 1
     this.baseImgScale = 1
     this.offsetX = 0
@@ -57,25 +63,19 @@ export struct ImagePreview {
     }
 
     // 情况 2：本地文件
-    // 情况 2：本地文件
     if (this.url.startsWith('file://') || this.url.startsWith('/')) {
+      const url: string = this.url
+      this.isLoading = true
       try {
-        const path = this.url.replace('file://', '')
-        const file = fs.openSync(path, fs.OpenMode.READ_ONLY)
-        try {
-          const stat = fs.statSync(file.fd)
-          const buf = new ArrayBuffer(stat.size)
-          fs.readSync(file.fd, buf)
-          this.imageBytes = buf
-          this.imageSrc = this.bytesToDataUri(buf)
-        } finally {
-          fs.closeSync(file)
-        }
+        const buf: ArrayBuffer = await this.readLocalImage(url.replace('file://', ''))
+        if (!this.active || this.url !== url) return
+        this.imageBytes = buf
+        this.imageSrc = this.bytesToDataUri(buf)
       } catch (e) {
-        // ⭐ 关键：媒体库 uri（file://media/Photo/...）不能用 fs.openSync 打开
-        // 交给 Image 组件自己的通道去加载
-        this.imageSrc = this.url
-        this.imageBytes = null   // 缓存失效，保存/分享时再尝试
+        if (!this.active || this.url !== url) return
+        // 媒体库等无法按路径读取的 URI 交给 Image 组件加载
+        this.imageSrc = url
+        this.imageBytes = null
       }
       this.isLoading = false
       return
@@ -170,14 +170,18 @@ export struct ImagePreview {
     }
 
     // 情况 3：本地文件
-    const file = fs.openSync(this.url, fs.OpenMode.READ_ONLY)
+    return this.readLocalImage(this.url)
+  }
+
+  private async readLocalImage(path: string): Promise<ArrayBuffer> {
+    const file: fs.File = await fs.open(path, fs.OpenMode.READ_ONLY)
     try {
-      const stat = fs.statSync(file.fd)
-      const buf = new ArrayBuffer(stat.size)
-      fs.readSync(file.fd, buf)
+      const stat: fs.Stat = await fs.stat(file.fd)
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size)
+      await fs.read(file.fd, buf)
       return buf
     } finally {
-      fs.closeSync(file)
+      await fs.close(file)
     }
   }
 
